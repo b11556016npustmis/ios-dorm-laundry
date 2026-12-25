@@ -1,4 +1,12 @@
 <!DOCTYPE html>
+<!--
+  修改摘要（對齊心智圖 + IPO 表）
+  模組一 感測器擷取：新增 current/voltage/doorAngle/weight/lastUpdate/history，每 5 秒依狀態模擬感測值、寫入 history（上限 30 筆）
+  模組二 狀態判斷：evaluateStatus() 以電流/門蓋角度/重量/佔用時間判斷 idle/running/done/occupied/broken，燈號 綠/藍/橘/紅/灰
+  模組三 倒數與通知：timerId 保存、visibilitychange 暫停並以時間差校正、洗完/佔用逾 10 分/空機通知（佔用只通知一次）
+  模組四 視覺化：Sheet 內感測器卡片 + Canvas 電流折線圖（DPR 縮放）、主畫面尖峰熱力圖、模擬 ESP32→Firebase 同步狀態列
+  前端優化：render 節流（簽章比對）、Sheet 只更新數值不重建 DOM、prefers-reduced-motion、aria 標籤、安全區內距
+-->
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
@@ -7,9 +15,9 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://unpkg.com/lucide@latest"></script>
 <style>
-:root{--blue:#007AFF;--green:#34C759;--orange:#FF9500;--red:#FF3B30;--gray:#8E8E93;--bg:#F2F2F7;--spring:cubic-bezier(.32,.72,0,1)}
-*{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang TC","Microsoft JhengHei","Helvetica Neue",Arial,sans-serif;-webkit-tap-highlight-color:transparent}
-body{background:linear-gradient(160deg,#EAF3FF 0%,#F2F2F7 45%,#FFF3E8 100%);min-height:100dvh}
+:root{--blue:#007AFF;--green:#34C759;--orange:#FF9500;--red:#FF3B30;--gray:#8E8E93;--spring:cubic-bezier(.32,.72,0,1)}
+*{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang TC","Microsoft JhengHei",sans-serif;-webkit-tap-highlight-color:transparent}
+body{background:linear-gradient(160deg,#EAF3FF 0%,#F2F2F7 45%,#FFF3E8 100%);min-height:100dvh;padding-bottom:env(safe-area-inset-bottom)}
 .num{font-variant-numeric:tabular-nums}
 .glass{background:rgba(255,255,255,.72);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%)}
 .glass-dark{background:rgba(28,28,30,.82);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%)}
@@ -17,238 +25,264 @@ body{background:linear-gradient(160deg,#EAF3FF 0%,#F2F2F7 45%,#FFF3E8 100%);min-
 .btn{border-radius:16px;transition:transform .25s var(--spring),opacity .2s,background .2s;cursor:pointer;border:none}
 .btn:active{transform:scale(.96)}
 .btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .seg{position:relative;background:rgba(118,118,128,.16);border-radius:999px;padding:3px;display:flex}
 .seg button{position:relative;z-index:2;flex:1;padding:7px 10px;border-radius:999px;font-size:14px;font-weight:600;color:#3A3A3C;transition:color .3s;background:transparent;border:none;cursor:pointer;white-space:nowrap}
 .seg .thumb{position:absolute;top:3px;bottom:3px;background:#fff;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,.14);transition:left .45s var(--spring),width .45s var(--spring);z-index:1}
+.tile{background:linear-gradient(180deg,#FDFDFE,#EFF2F6);background-image:repeating-linear-gradient(0deg,transparent 0 47px,rgba(0,0,0,.05) 47px 48px),repeating-linear-gradient(90deg,transparent 0 47px,rgba(0,0,0,.05) 47px 48px),linear-gradient(180deg,#FDFDFE,#EFF2F6)}
+.machine{transition:transform .3s var(--spring);cursor:pointer;background:none;border:none;padding:0}
+.machine:active{transform:scale(.94)}
+.drum{border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff 0%,#DCE6F2 55%,#B9C9DE 100%);border:3px solid rgba(255,255,255,.9);box-shadow:inset 0 4px 14px rgba(0,60,120,.25),0 2px 8px rgba(0,0,0,.12);position:relative;overflow:hidden}
+.drum::before,.drum::after{content:"";position:absolute;inset:18%;border-radius:50%;border:2px dashed rgba(0,90,180,.28)}
+.drum::after{inset:36%;border-style:solid;border-color:rgba(0,90,180,.18)}
+.spin{animation:spin 2.4s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-@keyframes pulse-dot{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.5);opacity:.55}}
-@keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
-@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-.8px)}75%{transform:translateX(.8px)}}
-@keyframes wave-move{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
-@keyframes heat-rise{0%{transform:translateY(0) scale(1);opacity:0}25%{opacity:.75}100%{transform:translateY(-34px) translateX(6px) scale(1.5);opacity:0}}
-@keyframes sheet-in{from{transform:translateY(105%)}to{transform:translateY(0)}}
-@keyframes fade-in{from{opacity:0}to{opacity:1}}
-@keyframes island-in{0%{transform:translateY(-140%) scale(.6);opacity:0}55%{transform:translateY(6px) scale(1.03);opacity:1}100%{transform:translateY(0) scale(1);opacity:1}}
-@keyframes island-out{to{transform:translateY(-140%) scale(.6);opacity:0}}
-@keyframes view-in{from{opacity:0;transform:scale(.985) translateY(8px)}to{opacity:1;transform:scale(1) translateY(0)}}
-.view-in{animation:view-in .5s var(--spring)}
-.dot{width:9px;height:9px;border-radius:50%;flex:none}
-.dot-idle{background:var(--green);animation:pulse-dot 1.8s ease-in-out infinite}
-.dot-running{background:var(--orange)}
-.dot-done{background:var(--green);animation:blink 1s ease-in-out infinite}
-.dot-broken{background:var(--red)}
-.floor-tile{background-color:#E9EDF3;background-image:linear-gradient(rgba(255,255,255,.85) 1.5px,transparent 1.5px),linear-gradient(90deg,rgba(255,255,255,.85) 1.5px,transparent 1.5px),linear-gradient(rgba(0,0,0,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.05) 1px,transparent 1px);background-size:44px 44px,44px 44px,44px 44px,44px 44px;background-position:0 0,0 0,22px 22px,22px 22px}
-.wall{background:linear-gradient(180deg,#DCE9F7 0%,#EFF5FC 70%,#E3ECF6 100%)}
-.machine{transition:transform .35s var(--spring),box-shadow .35s;cursor:pointer}
-.machine:hover{transform:translateY(-4px) scale(1.02)}
-.machine:active{transform:scale(.97)}
-.machine-body{background:linear-gradient(165deg,#FFFFFF 0%,#EDF1F6 55%,#DDE4EE 100%);border-radius:20px;box-shadow:0 10px 22px rgba(30,50,90,.18),inset 0 1.5px 0 #fff,inset 0 -3px 8px rgba(0,0,0,.07);border:.5px solid rgba(0,0,0,.07)}
-.machine-broken .machine-body{filter:grayscale(.85);opacity:.72}
-.drum{border-radius:50%;background:radial-gradient(circle at 35% 30%,#4A5A70,#1E2836 72%);box-shadow:inset 0 0 0 5px #C7D0DC,inset 0 0 0 7px #9FADC0,inset 0 6px 18px rgba(0,0,0,.65);overflow:hidden;position:relative}
-.drum-inner{position:absolute;inset:11%;border-radius:50%}
-.spinning{animation:spin 1.5s linear infinite}
-.spinning-slow{animation:spin 2.6s linear infinite}
-.cloth{position:absolute;border-radius:42% 58% 55% 45%/50% 45% 55% 50%}
-.wave-wrap{position:absolute;left:0;right:0;bottom:0;height:46%;overflow:hidden}
-.wave-svg{position:absolute;bottom:0;left:0;width:200%;height:100%;animation:wave-move 2.2s linear infinite}
-.glass-shine{position:absolute;inset:0;border-radius:50%;background:linear-gradient(125deg,rgba(255,255,255,.42) 0%,rgba(255,255,255,.06) 38%,transparent 55%);pointer-events:none}
-.heat span{position:absolute;bottom:8px;width:7px;height:7px;border-radius:50%;background:radial-gradient(circle,rgba(255,180,90,.95),rgba(255,140,40,0) 70%);animation:heat-rise 1.9s ease-out infinite}
-.warm-glow{box-shadow:0 0 26px 4px rgba(255,149,0,.45),0 10px 22px rgba(30,50,90,.18)!important}
-.vibrate{animation:shake .32s linear infinite}
-.tag{border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,.13);white-space:nowrap}
-.progress{height:8px;border-radius:999px;background:rgba(118,118,128,.18);overflow:hidden}
-.progress>div{height:100%;border-radius:999px;transition:width 1s linear}
-.list-row{transition:background .2s;cursor:pointer}
-.list-row:active{background:rgba(118,118,128,.14)}
-.sheet{animation:sheet-in .55s var(--spring)}
-.scrim{animation:fade-in .35s ease}
-.island{animation:island-in .65s var(--spring)}
-.island-hide{animation:island-out .45s var(--spring) forwards}
-.plan-opt{transition:all .25s var(--spring);cursor:pointer}
-.plan-opt.sel{border-color:var(--blue)!important;background:rgba(0,122,255,.09)!important;color:var(--blue)}
-.coin-slot{width:5px;height:34px;border-radius:3px;background:linear-gradient(180deg,#2C2C2E,#48484A);box-shadow:inset 0 2px 4px #000}
-.bench{background:linear-gradient(180deg,#E8B98A,#D29A5F);border-radius:10px;box-shadow:0 6px 14px rgba(120,75,30,.3),inset 0 1.5px 0 rgba(255,255,255,.55)}
-::-webkit-scrollbar{width:0;height:0}
+.bubble{position:absolute;border-radius:50%;background:rgba(255,255,255,.75);animation:float 2.6s ease-in-out infinite}
+@keyframes float{0%,100%{transform:translateY(2px)}50%{transform:translateY(-3px)}}
+.pulse-dot{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+#island{transition:all .55s var(--spring)}
+#sheetWrap{transition:opacity .4s}
+#sheet{transition:transform .55s var(--spring)}
+.plan{transition:all .25s var(--spring);cursor:pointer}
+.plan.sel{border-color:var(--blue)!important;background:rgba(0,122,255,.08);transform:scale(1.02)}
+.heat{height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:rgba(0,0,0,.55)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body class="text-[#1C1C1E]">
-<header class="fixed top-0 inset-x-0 z-40 glass" style="border-bottom:.5px solid rgba(0,0,0,.08)">
-<div class="max-w-5xl mx-auto px-4 sm:px-6 pt-3 pb-2.5 flex items-end justify-between gap-3">
-<div>
-<p class="text-[13px] font-semibold" style="color:var(--gray)" id="clock">--:--</p>
-<h1 class="text-[28px] sm:text-[34px] font-bold leading-tight" style="letter-spacing:-.5px">宿舍洗衣</h1>
-</div>
-<button id="balanceBtn" class="btn glass flex items-center gap-1.5 px-3.5 py-2 text-[15px] font-bold num" style="border:.5px solid rgba(0,0,0,.08);color:var(--blue)">
-<i data-lucide="wallet" class="w-[18px] h-[18px]"></i><span id="balance">$100</span>
-</button>
-</div>
+<div id="island" class="fixed left-1/2 -translate-x-1/2 top-3 z-50 glass-dark text-white rounded-full px-4 py-2 flex items-center gap-2 text-[13px] font-semibold shadow-xl max-w-[92vw]" role="status" aria-live="polite"></div>
+<main class="max-w-md mx-auto px-4 pt-16 pb-10">
+<header class="flex items-end justify-between mb-1">
+<div><p class="text-[13px] font-semibold text-[#8E8E93]" id="today"></p><h1 class="text-[32px] leading-tight font-extrabold tracking-tight">宿舍洗衣間</h1></div>
+<div class="glass card px-3 py-2 text-right"><p class="text-[11px] text-[#8E8E93] font-semibold">餘額</p><p class="num text-[17px] font-bold" id="balance"></p></div>
 </header>
-<div id="islandWrap" class="fixed top-3 inset-x-0 z-[70] flex justify-center pointer-events-none px-4"></div>
-<main class="max-w-5xl mx-auto px-4 sm:px-6 pt-[118px] sm:pt-[128px] pb-10">
-<div class="grid grid-cols-3 gap-2.5 sm:gap-3 mb-4" id="summary"></div>
-<div class="flex flex-col sm:flex-row gap-2.5 sm:items-center mb-4">
-<div class="seg flex-1" id="viewSeg"><div class="thumb"></div>
-<button data-view="plan"><span class="inline-flex items-center gap-1.5"><i data-lucide="layout-grid" class="w-4 h-4"></i>平面圖</span></button>
-<button data-view="list"><span class="inline-flex items-center gap-1.5"><i data-lucide="list" class="w-4 h-4"></i>樓層列表</span></button>
-</div>
-<div class="seg sm:w-[220px]" id="floorSeg"><div class="thumb"></div>
-<button data-floor="1">1F</button><button data-floor="2">2F</button><button data-floor="3">3F</button>
-</div>
-</div>
-<section id="planView"></section>
-<section id="listView" class="hidden"></section>
-<div class="card glass mt-4 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-<div class="flex items-center gap-2.5 flex-1">
-<span class="w-9 h-9 rounded-xl flex items-center justify-center text-white" style="background:var(--blue)"><i data-lucide="gauge" class="w-5 h-5"></i></span>
-<div><p class="font-bold text-[15px] leading-tight">模擬器控制</p><p class="text-[12.5px]" style="color:var(--gray)">加速時間，快速測試完成通知</p></div>
-</div>
-<div class="seg sm:w-[240px]" id="speedSeg"><div class="thumb"></div>
-<button data-speed="1">1x</button><button data-speed="10">10x</button><button data-speed="60">60x</button>
-</div>
-<button id="resetBtn" class="btn px-4 py-2.5 text-[14px] font-semibold flex items-center justify-center gap-1.5" style="background:rgba(118,118,128,.14)"><i data-lucide="rotate-ccw" class="w-4 h-4"></i>重置模擬</button>
-</div>
-<p class="text-center text-[12.5px] mt-5" style="color:var(--gray)">點擊平面圖上的機器、投幣機或長椅即可互動 · 模擬資料，重新整理後重置</p>
+<p class="text-[13px] text-[#8E8E93] mb-4 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#34C759] pulse-dot inline-block"></span><span id="syncLine">模擬 ESP32 → Firebase 同步中</span></p>
+<section class="glass card p-4 mb-4" aria-label="狀態總覽"><div id="summary" class="grid grid-cols-5 gap-2 text-center"></div></section>
+<div class="seg mb-3" id="floorSeg" role="tablist" aria-label="樓層"></div>
+<div class="seg mb-4" id="viewSeg" role="tablist" aria-label="檢視方式"></div>
+<section id="stage"></section>
+<section class="glass card p-4 mt-4" aria-label="使用尖峰熱力圖">
+<div class="flex items-center justify-between mb-2"><h2 class="font-bold text-[15px] flex items-center gap-1.5"><i data-lucide="flame" class="w-4 h-4 text-[#FF9500]"></i>使用尖峰熱力圖</h2><span class="text-[11px] text-[#8E8E93]">避開紅色時段</span></div>
+<div id="heat" class="grid grid-cols-6 gap-1.5"></div>
+</section>
+<section class="glass card p-4 mt-4">
+<p class="text-[12px] font-bold text-[#8E8E93] mb-2">DEMO 速度（方便展示倒數與佔用提醒）</p>
+<div class="seg" id="speedSeg"></div>
+<button id="resetBtn" class="btn w-full mt-3 py-2.5 bg-[rgba(118,118,128,.14)] text-[14px] font-semibold flex items-center justify-center gap-1.5"><i data-lucide="rotate-ccw" class="w-4 h-4"></i>重置示範資料</button>
+</section>
+<p class="text-center text-[12px] text-[#AEAEB2] mt-5">感測器模擬 · 每 5 秒更新 · 狀態由 IPO 邏輯自動判斷</p>
 </main>
-<div id="sheetWrap" class="fixed inset-0 z-[60] hidden">
-<div id="scrim" class="scrim absolute inset-0" style="background:rgba(0,0,0,.42)"></div>
-<div class="absolute inset-x-0 bottom-0 flex justify-center pointer-events-none">
-<div id="sheet" class="sheet glass pointer-events-auto w-full sm:max-w-[520px] max-h-[86dvh] overflow-y-auto px-5 pt-2.5 pb-7" style="border-radius:32px 32px 0 0;box-shadow:0 -10px 44px rgba(0,0,0,.22)">
-<div class="w-10 h-[5px] rounded-full mx-auto mb-4" style="background:rgba(60,60,67,.3)"></div>
+<div id="sheetWrap" class="fixed inset-0 z-40 hidden" role="dialog" aria-modal="true">
+<div id="backdrop" class="absolute inset-0 bg-black/35" style="backdrop-filter:blur(2px)"></div>
+<div id="sheet" class="absolute left-0 right-0 bottom-0 max-w-md mx-auto glass rounded-t-[32px] p-5 pb-8 translate-y-full max-h-[92dvh] overflow-y-auto" style="padding-bottom:calc(2rem + env(safe-area-inset-bottom))">
+<div class="w-10 h-1.5 bg-[#C7C7CC] rounded-full mx-auto mb-4"></div>
 <div id="sheetBody"></div>
-</div></div></div>
+</div></div>
 <script>
-const S={idle:{label:'空閒',color:'var(--green)',hex:'#34C759'},running:{label:'運轉中',color:'var(--orange)',hex:'#FF9500'},done:{label:'已完成待取',color:'var(--green)',hex:'#34C759'},broken:{label:'故障報修',color:'var(--red)',hex:'#FF3B30'}};
-const PLANS={washer:[{min:30,price:20},{min:45,price:30},{min:60,price:40}],dryer:[{min:30,price:10},{min:45,price:15},{min:60,price:20}]};
-const CLOTH=['#FF6B81','#4DA3FF','#FFD166','#7BD88F','#B388FF','#FF9F68'];
-let balance=100,speed=1,view='plan',floor=1,openId=null,selPlan=1,seq=0;
-const M=(id,type,status,remain,total,queue,fix)=>({id,type,status,remain,total:total||remain,queue:queue||[],fix:fix||0,mine:false});
-function seed(){return{
-1:[M('W-01','washer','idle',0),M('W-02','washer','running',750,1800,['301 房小安']),M('W-03','washer','done',0,1800),M('W-04','washer','broken',0,0,[],1500),M('D-01','dryer','running',95,1800),M('D-02','dryer','idle',0)],
-2:[M('W-01','washer','running',1320,2700),M('W-02','washer','idle',0),M('W-03','washer','idle',0),M('W-04','washer','running',420,1800,['205 房阿哲','212 房小林']),M('D-01','dryer','done',0,1800),M('D-02','dryer','running',1680,2700)],
-3:[M('W-01','washer','idle',0),M('W-02','washer','broken',0,0,[],2400),M('W-03','washer','running',1980,2700),M('W-04','washer','done',0,1800),M('D-01','dryer','idle',0),M('D-02','dryer','idle',0)]}};
-let data=seed();
-const $=s=>document.querySelector(s);
-const all=()=>Object.entries(data).flatMap(([f,ms])=>ms.map(m=>({f:+f,m})));
-const find=(f,id)=>data[f].find(m=>m.id===id);
-const fmt=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
-const typeName=m=>m.type==='washer'?'洗衣機':'烘衣機';
-function eta(m){const d=new Date(Date.now()+m.remain/speed*1000);return d.toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',hour12:false})}
-function icons(){if(window.lucide)lucide.createIcons()}
-function notify(title,body,icon,color){
-const wrap=$('#islandWrap');wrap.innerHTML='';
-const el=document.createElement('div');
-el.className='island glass-dark text-white flex items-center gap-3 pl-3 pr-5 py-3 pointer-events-auto cursor-pointer';
-el.style.cssText='border-radius:999px;box-shadow:0 14px 40px rgba(0,0,0,.35);max-width:92vw';
-el.innerHTML='<span class="w-9 h-9 rounded-full flex items-center justify-center flex-none" style="background:'+color+'"><i data-lucide="'+icon+'" class="w-5 h-5"></i></span><span class="min-w-0"><span class="block font-bold text-[15px] leading-tight truncate">'+title+'</span><span class="block text-[13px] truncate" style="color:rgba(255,255,255,.72)">'+body+'</span></span>';
-const close=()=>{el.classList.add('island-hide');setTimeout(()=>{if(el.parentNode)el.remove()},460)};
-el.onclick=close;wrap.appendChild(el);icons();setTimeout(close,5200);}
-function segInit(id,get,set){const seg=$(id);const btns=[...seg.querySelectorAll('button')];const thumb=seg.querySelector('.thumb');
-const paint=()=>{const i=btns.findIndex(b=>String(get())===Object.values(b.dataset)[0]);const b=btns[Math.max(0,i)];thumb.style.left=b.offsetLeft+'px';thumb.style.width=b.offsetWidth+'px';btns.forEach((x,j)=>x.style.color=j===i?'#1C1C1E':'#636366')};
-btns.forEach(b=>b.onclick=()=>{set(Object.values(b.dataset)[0]);paint()});
-requestAnimationFrame(paint);addEventListener('resize',paint);return paint}
-const paintView=segInit('#viewSeg',()=>view,v=>{view=v;render()});
-const paintFloor=segInit('#floorSeg',()=>floor,v=>{floor=+v;render()});
-const paintSpeed=segInit('#speedSeg',()=>speed,v=>{speed=+v;notify('時間加速 '+speed+'x','模擬時間以 '+speed+' 倍速度流逝','gauge','#007AFF')});
+const $=id=>document.getElementById(id);
+const PLANS=[{id:'std',name:'標準洗',min:30,price:30,icon:'shirt'},{id:'quick',name:'快速洗',min:15,price:20,icon:'zap'},{id:'fine',name:'精緻洗',min:45,price:40,icon:'sparkles'}];
+const META={idle:{label:'空閒可用',color:'#34C759',bg:'rgba(52,199,89,.14)',icon:'circle-check'},running:{label:'洗滌中',color:'#007AFF',bg:'rgba(0,122,255,.12)',icon:'loader-circle'},done:{label:'已洗完未取',color:'#FF9500',bg:'rgba(255,149,0,.15)',icon:'bell-ring'},occupied:{label:'重度佔用',color:'#FF3B30',bg:'rgba(255,59,48,.13)',icon:'alarm-clock'},broken:{label:'故障維修',color:'#8E8E93',bg:'rgba(142,142,147,.16)',icon:'wrench'}};
+let machines=[],balance=120,floor='4F',view='plan',speed=1,openId=null,selPlan='std';
+let timerId=null,lastTick=Date.now(),simNow=Date.now(),sensorAcc=0,watchIdle=false;
+let usage=Array.from({length:24},(_,h)=>h<6?8:h<9?55:h<12?38:h<17?30:h<20?72:h<23?92:45);
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function seed(){
+ const base=[['W-01','4F','idle',0,0],['W-02','4F','running',18*60,1],['W-03','4F','done',0,1],['W-04','4F','broken',1500,0],['W-05','5F','idle',0,0],['W-06','5F','running',7*60,2],['W-07','5F','occupied',0,0],['W-08','5F','idle',0,0]];
+ machines=base.map(([id,fl,st,remain,q])=>({id,floor:fl,status:st,remain,queue:q,mine:false,plan:null,current:0,voltage:110,doorAngle:30,weight:0,doneAt:null,fix:st==='broken'?remain:0,lastUpdate:simNow,history:[],notifiedOccupied:false,releaseIn:null}));
+ const w3=machines[2];w3.weight=3.4;w3.doorAngle=2;w3.doneAt=simNow;
+ const w7=machines[6];w7.weight=4.6;w7.doorAngle=1;w7.doneAt=simNow-720000;
+ machines.forEach(m=>{if(m.status==='running'){m.weight=+rnd(2.5,5.5).toFixed(1);m.doorAngle=1;}for(let i=0;i<30;i++)sense(m,true);});
+ balance=120;watchIdle=false;close();
+}
+function sense(m,seedMode){
+ if(m.status==='running'){m.current=+rnd(2,5).toFixed(2);m.voltage=+rnd(108,112).toFixed(1);m.doorAngle=+rnd(0,2).toFixed(1);}
+ else if(m.status==='done'||m.status==='occupied'){m.current=0;m.voltage=110;m.doorAngle=+rnd(0,5).toFixed(1);if(m.weight<=0)m.weight=+rnd(2,5).toFixed(1);}
+ else if(m.status==='broken'){m.current=0;m.voltage=0;m.doorAngle=+rnd(20,40).toFixed(1);m.weight=0;}
+ else{m.current=0;m.voltage=110;m.doorAngle=+rnd(20,45).toFixed(1);m.weight=0;}
+ m.history.push(m.current);if(m.history.length>30)m.history.shift();
+ m.lastUpdate=simNow;if(!seedMode)evaluateStatus(m);
+}
+function evaluateStatus(m){
+ if(m.status==='broken')return;
+ let next;
+ if(m.current>0.5)next='running';
+ else if(m.weight>0&&m.doorAngle<15)next=(m.doneAt&&simNow-m.doneAt>600)?'occupied':'done';
+ else if(m.doorAngle>=15&&m.weight===0)next='idle';
+ else next=m.status;
+ if(next==='occupied'&&m.status!=='occupied'&&!m.notifiedOccupied){m.notifiedOccupied=true;notify('alarm-clock',m.id+' 已洗完超過 10 分鐘未取','#FF3B30');}
+ if(next==='idle'&&m.status!=='idle'){m.doneAt=null;m.notifiedOccupied=false;if(watchIdle){watchIdle=false;notify('circle-check',m.id+' 現在有空機了！','#34C759');}}
+ m.status=next;
+}
+function fmt(s){s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
+let islandTimer=null;
+function notify(icon,msg,color){
+ const el=$('island');
+ el.innerHTML='<i data-lucide="'+icon+'" class="w-4 h-4 shrink-0" style="color:'+(color||'#34C759')+'"></i><span class="truncate">'+msg+'</span>';
+ lucide.createIcons();
+ clearTimeout(islandTimer);islandTimer=setTimeout(idleIsland,4200);
+}
+function idleIsland(){
+ const free=machines.filter(m=>m.status==='idle').length;
+ $('island').innerHTML='<i data-lucide="washing-machine" class="w-4 h-4 shrink-0 text-[#64D2FF]"></i><span>'+free+' 台空閒可用</span>';
+ lucide.createIcons();
+}
 function drumHTML(m,size){
-const run=m.status==='running';
-const cloths=CLOTH.map((c,i)=>{const a=i*60;return '<span class="cloth" style="width:38%;height:34%;left:'+(31+26*Math.cos(a*Math.PI/180))+'%;top:'+(33+26*Math.sin(a*Math.PI/180))+'%;background:'+c+';opacity:.92;transform:rotate('+a+'deg)"></span>'}).join('');
-const wave=(run&&m.type==='washer')?'<div class="wave-wrap"><svg class="wave-svg" viewBox="0 0 200 40" preserveAspectRatio="none"><path d="M0,16 Q12,6 25,16 T50,16 T75,16 T100,16 T125,16 T150,16 T175,16 T200,16 V40 H0 Z" fill="rgba(64,156,255,.55)"/></svg></div>':'';
-const heat=(run&&m.type==='dryer')?'<div class="heat absolute inset-x-0 bottom-0 h-10 pointer-events-none">'+[18,38,58,78].map((l,i)=>'<span style="left:'+l+'%;animation-delay:'+(i*.45)+'s"></span>').join('')+'</div>':'';
-return '<div class="relative" style="width:'+size+'px;height:'+size+'px"><div class="drum w-full h-full"><div class="drum-inner '+(run?(m.type==='washer'?'spinning':'spinning-slow'):'')+'">'+cloths+'</div>'+wave+'<div class="glass-shine"></div></div>'+heat+'</div>'}
-function machineHTML(m,f){
-const st=S[m.status];
-const tag=m.status==='running'?m.id+' · 剩 '+fmt(m.remain):m.id+' · '+st.label;
-return '<button class="machine '+(m.status==='broken'?'machine-broken':'')+' flex flex-col items-center gap-1.5 bg-transparent border-none p-0" onclick="openSheet('+f+',\''+m.id+'\')" aria-label="'+f+' 樓 '+m.id+' '+typeName(m)+' '+st.label+'">'
-+'<span class="tag glass num" style="color:'+st.hex+'">'+tag+'</span>'
-+'<span class="machine-body '+(m.status==='running'?'vibrate':'')+' '+(m.status==='running'&&m.type==='dryer'?'warm-glow':'')+' block px-2.5 pt-2 pb-3 sm:px-3.5">'
-+'<span class="flex items-center justify-between mb-1.5 px-0.5"><span class="flex gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background:#C7C7CC"></span><span class="w-1.5 h-1.5 rounded-full" style="background:#C7C7CC"></span></span>'
-+'<span class="num text-[10px] font-bold px-1.5 py-0.5 rounded-md" style="background:#1C1C1E;color:'+(m.status==='running'?'#FFD60A':'#48484A')+'">'+(m.status==='running'?fmt(m.remain):'--:--')+'</span>'
-+'<span class="dot dot-'+m.status+'"></span></span>'
-+drumHTML(m,76)
-+'<span class="block text-center text-[11px] font-semibold mt-1.5" style="color:var(--gray)">'+typeName(m)+'</span></span></button>'}
-function renderPlan(){
-const ms=data[floor];
-$('#planView').innerHTML='<div class="card overflow-hidden view-in">'
-+'<div class="wall px-4 sm:px-6 pt-4 pb-3 flex items-center justify-between"><div class="flex items-center gap-2 font-bold text-[16px]"><i data-lucide="building-2" class="w-5 h-5" style="color:var(--blue)"></i>'+floor+'F 洗衣房平面圖</div><span class="text-[12.5px] font-semibold" style="color:var(--gray)">點選機器操作</span></div>'
-+'<div class="floor-tile px-3 sm:px-6 py-5">'
-+'<div class="grid grid-cols-3 sm:grid-cols-6 gap-x-2 gap-y-5 justify-items-center">'+ms.map(m=>machineHTML(m,floor)).join('')+'</div>'
-+'<div class="flex items-end justify-between gap-3 mt-7 px-1 sm:px-4">'
-+'<button class="machine flex flex-col items-center gap-1.5 bg-transparent border-none p-0" onclick="openCoin()" aria-label="投幣儲值機"><span class="tag glass" style="color:var(--blue)">投幣機</span><span class="machine-body block px-3.5 py-3"><span class="block rounded-lg px-2 py-1 num text-[12px] font-bold mb-2" style="background:#1C1C1E;color:#30D158">$'+balance+'</span><span class="flex items-center gap-2.5 justify-center"><span class="coin-slot"></span><i data-lucide="coins" class="w-6 h-6" style="color:var(--orange)"></i></span></span></button>'
-+'<button class="machine flex flex-col items-center gap-1.5 bg-transparent border-none p-0" onclick="openBench()" aria-label="休息長椅"><span class="tag glass" style="color:#8A5A2B">休息長椅</span><span class="block"><span class="bench block w-[118px] sm:w-[150px] h-[15px] mb-1"></span><span class="bench block w-[118px] sm:w-[150px] h-[15px]"></span><span class="flex justify-between px-3 mt-1"><span class="w-2 h-4 rounded" style="background:#6E6E73"></span><span class="w-2 h-4 rounded" style="background:#6E6E73"></span></span></span></button>'
-+'<div class="hidden sm:flex flex-col items-center gap-1" aria-hidden="true"><i data-lucide="sprout" class="w-9 h-9" style="color:var(--green)"></i><span class="w-9 h-6" style="background:linear-gradient(180deg,#E08A6C,#C96F52);border-radius:4px 4px 12px 12px"></span></div>'
-+'</div></div></div>'}
-function rowHTML(m,f){
-const st=S[m.status];const pct=m.status==='running'&&m.total?Math.round((1-m.remain/m.total)*100):m.status==='done'?100:0;
-const sub=m.status==='running'?'剩餘 '+fmt(m.remain)+' · 預估 '+eta(m)+' 完成':m.status==='broken'?'已報修 · 預估修復 '+fmt(m.fix):m.status==='done'?'衣物已洗好，請盡快取走':'現在可直接使用';
-return '<button class="list-row w-full flex items-center gap-3 px-4 py-3 text-left bg-transparent border-none" onclick="openSheet('+f+',\''+m.id+'\')">'
-+'<span class="w-11 h-11 rounded-2xl flex items-center justify-center flex-none text-white" style="background:'+st.hex+'"><i data-lucide="'+(m.type==='washer'?'washing-machine':'wind')+'" class="w-[22px] h-[22px]"></i></span>'
-+'<span class="flex-1 min-w-0"><span class="flex items-center gap-2"><b class="text-[16px]">'+m.id+'</b><span class="text-[13px]" style="color:var(--gray)">'+typeName(m)+'</span><span class="dot dot-'+m.status+'"></span><span class="text-[13px] font-semibold" style="color:'+st.hex+'">'+st.label+'</span></span>'
-+'<span class="block text-[13px] num truncate" style="color:var(--gray)">'+sub+(m.queue.length?' · 排隊 '+m.queue.length+' 人':'')+'</span>'
-+((m.status==='running'||m.status==='done')?'<span class="progress block mt-1.5"><span class="block h-full rounded-full" style="width:'+pct+'%;background:'+st.hex+'"></span></span>':'')
-+'</span><i data-lucide="chevron-right" class="w-5 h-5 flex-none" style="color:#C7C7CC"></i></button>'}
-function renderList(){
-$('#listView').innerHTML='<div class="view-in space-y-5">'+[1,2,3].map(f=>'<div><h2 class="text-[20px] font-bold px-1 mb-2">'+f+'F <span class="text-[13px] font-semibold" style="color:var(--gray)">'+data[f].filter(m=>m.status==='idle').length+' 台空閒</span></h2><div class="card glass overflow-hidden divide-y" style="--tw-divide-opacity:1">'+data[f].map(m=>rowHTML(m,f)).join('')+'</div></div>').join('')+'</div>'}
-function renderSummary(){
-const a=all();const idle=a.filter(x=>x.m.status==='idle').length,run=a.filter(x=>x.m.status==='running').length,done=a.filter(x=>x.m.status==='done').length;
-const cell=(icon,label,val,color)=>'<div class="card glass p-3.5 sm:p-4 flex items-center gap-3"><span class="w-10 h-10 rounded-2xl flex items-center justify-center text-white flex-none" style="background:'+color+'"><i data-lucide="'+icon+'" class="w-5 h-5"></i></span><span><span class="block text-[22px] font-bold leading-none num">'+val+'</span><span class="block text-[12.5px] mt-1" style="color:var(--gray)">'+label+'</span></span></div>';
-$('#summary').innerHTML=cell('circle-check','全棟空閒',idle,'#34C759')+cell('loader-circle','運轉中',run,'#FF9500')+cell('bell-ring','完成待取',done,'#007AFF')}
+ const run=m.status==='running';
+ const bubbles=run?'<span class="bubble" style="width:16%;height:16%;left:26%;top:58%"></span><span class="bubble" style="width:11%;height:11%;left:58%;top:44%;animation-delay:.7s"></span><span class="bubble" style="width:8%;height:8%;left:44%;top:26%;animation-delay:1.3s"></span>':'';
+ return '<div class="drum '+(run?'spin':'')+'" style="width:'+size+'px;height:'+size+'px;margin:0 auto">'+bubbles+'</div>';
+}
+function badge(m){const t=META[m.status];return '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold" style="background:'+t.bg+';color:'+t.color+'"><span class="w-1.5 h-1.5 rounded-full '+(m.status==='running'||m.status==='occupied'?'pulse-dot':'')+'" style="background:'+t.color+'"></span>'+t.label+'</span>';}
+function subText(m){
+ if(m.status==='running')return '剩 '+fmt(m.remain);
+ if(m.status==='done')return '等待取衣';
+ if(m.status==='occupied')return '佔用 '+fmt(simNow-(m.doneAt||simNow));
+ if(m.status==='broken')return '維修中';
+ return '可立即使用';
+}
+let lastSig='';
 function render(){
-$('#balance').textContent='$'+balance;
-$('#planView').classList.toggle('hidden',view!=='plan');
-$('#listView').classList.toggle('hidden',view!=='list');
-renderSummary();if(view==='plan')renderPlan();else renderList();icons();
-requestAnimationFrame(()=>{paintView();paintFloor();paintSpeed()});
-if(openId)paintSheet()}
-function showSheet(html){$('#sheetBody').innerHTML=html;$('#sheetWrap').classList.remove('hidden');const s=$('#sheet');s.classList.remove('sheet');void s.offsetWidth;s.classList.add('sheet');icons()}
-function closeSheet(){openId=null;$('#sheetWrap').classList.add('hidden')}
-$('#scrim').onclick=closeSheet;
-function openSheet(f,id){openId={f,id};selPlan=1;paintSheet(true)}
-function paintSheet(animate){
-if(!openId)return;const m=find(openId.f,openId.id);if(!m)return closeSheet();
-const st=S[m.status];const pct=m.status==='running'&&m.total?Math.round((1-m.remain/m.total)*100):m.status==='done'?100:0;
-let action='';
-if(m.status==='idle'){
-const plans=PLANS[m.type];const p=plans[selPlan];
-action='<p class="font-bold text-[15px] mb-2">選擇方案</p><div class="grid grid-cols-3 gap-2 mb-3">'+plans.map((x,i)=>'<button class="plan-opt '+(i===selPlan?'sel':'')+' rounded-2xl py-3 text-center bg-white/60" style="border:1.5px solid rgba(0,0,0,.1)" onclick="selPlan='+i+';paintSheet()"><span class="block font-bold num">'+x.min+' 分鐘</span><span class="block text-[13px] num" style="color:var(--gray)">$'+x.price+'</span></button>').join('')+'</div>'
-+'<button class="btn w-full py-3.5 text-white font-bold text-[16px] flex items-center justify-center gap-2" style="background:var(--blue)" '+(balance<p.price?'disabled':'')+' onclick="startMachine()"><i data-lucide="coins" class="w-5 h-5"></i>'+(balance<p.price?'餘額不足，請先儲值':'投幣啟動 · $'+p.price)+'</button>'
-+'<button class="btn w-full py-3 mt-2 font-semibold text-[15px]" style="background:rgba(255,59,48,.1);color:var(--red)" onclick="reportBroken()">模擬故障報修</button>';
-}else if(m.status==='running'){
-const pos=m.queue.indexOf('我');
-action=pos>=0?'<div class="rounded-2xl p-3.5 text-center font-semibold" style="background:rgba(52,199,89,.13);color:#1E8E3E">已加入排隊 · 目前第 '+(pos+1)+' 順位，完成時會通知你</div>'
-:'<button class="btn w-full py-3.5 text-white font-bold text-[16px] flex items-center justify-center gap-2" style="background:var(--orange)" onclick="joinQueue()"><i data-lucide="users" class="w-5 h-5"></i>預約排隊'+(m.queue.length?'（前方 '+m.queue.length+' 人）':'')+'</button>';
-}else if(m.status==='done'){
-action='<button class="btn w-full py-3.5 text-white font-bold text-[16px] flex items-center justify-center gap-2" style="background:var(--green)" onclick="takeClothes()"><i data-lucide="shopping-basket" class="w-5 h-5"></i>取走衣物，釋放機器</button>';
-}else{
-action='<div class="rounded-2xl p-3.5 text-center font-semibold mb-2" style="background:rgba(255,59,48,.1);color:var(--red)">已通報維修 · 預估修復剩餘 <span class="num">'+fmt(m.fix)+'</span></div>'
-+'<button class="btn w-full py-3 font-semibold text-[15px]" style="background:rgba(118,118,128,.14)" onclick="fixMachine()">模擬修復完成</button>';}
-const html='<div class="flex items-start justify-between gap-3 mb-1"><div><h2 class="text-[26px] font-bold leading-tight">'+openId.f+'F · '+m.id+' '+typeName(m)+'</h2><p class="flex items-center gap-1.5 text-[14px] font-semibold" style="color:'+st.hex+'"><span class="dot dot-'+m.status+'"></span>'+st.label+(m.mine?' · 我的衣物':'')+'</p></div>'
-+'<button class="btn w-8 h-8 rounded-full flex items-center justify-center flex-none" style="background:rgba(118,118,128,.16)" onclick="closeSheet()" aria-label="關閉"><i data-lucide="x" class="w-[18px] h-[18px]"></i></button></div>'
-+'<div class="flex justify-center py-4">'+drumHTML(m,128)+'</div>'
-+(m.status==='running'?'<div class="text-center mb-3"><p class="text-[40px] font-bold num leading-none">'+fmt(m.remain)+'</p><p class="text-[13.5px] mt-1.5" style="color:var(--gray)">剩餘時間 · 預估 '+eta(m)+' 完成 · 已完成 '+pct+'%</p><div class="progress mt-3"><div style="width:'+pct+'%;background:var(--orange)"></div></div></div>':'')
-+(m.queue.length?'<p class="text-[13.5px] mb-3 flex items-center gap-1.5" style="color:var(--gray)"><i data-lucide="users" class="w-4 h-4"></i>排隊中：'+m.queue.join('、')+'</p>':'')
-+action;
-if(animate)showSheet(html);else{$('#sheetBody').innerHTML=html;icons()}}
-function startMachine(){const m=find(openId.f,openId.id);const p=PLANS[m.type][selPlan];if(balance<p.price)return;balance-=p.price;m.status='running';m.remain=m.total=p.min*60;m.mine=true;notify(openId.f+'F '+m.id+' 已啟動',typeName(m)+'運轉 '+p.min+' 分鐘 · 扣款 $'+p.price,'play','#007AFF');render()}
-function joinQueue(){const m=find(openId.f,openId.id);if(!m.queue.includes('我'))m.queue.push('我');notify('預約成功',openId.f+'F '+m.id+' 排隊第 '+m.queue.length+' 順位','calendar-clock','#FF9500');render()}
-function takeClothes(){const m=find(openId.f,openId.id);m.status='idle';m.mine=false;m.remain=m.total=0;notify('衣物已取走',openId.f+'F '+m.id+' 現在空閒','circle-check','#34C759');closeSheet();render()}
-function reportBroken(){const m=find(openId.f,openId.id);m.status='broken';m.fix=1800;m.mine=false;notify('已送出報修',openId.f+'F '+m.id+' 故障，已通知維修人員','wrench','#FF3B30');render()}
-function fixMachine(){const m=find(openId.f,openId.id);m.status='idle';m.fix=0;notify('修復完成',openId.f+'F '+m.id+' 已恢復空閒','wrench','#34C759');render()}
-function openCoin(){openId=null;showSheet('<div class="flex items-start justify-between mb-1"><div><h2 class="text-[26px] font-bold">投幣儲值機</h2><p class="text-[14px]" style="color:var(--gray)">目前餘額 <b class="num" style="color:var(--blue)">$'+balance+'</b></p></div><button class="btn w-8 h-8 rounded-full flex items-center justify-center" style="background:rgba(118,118,128,.16)" onclick="closeSheet()" aria-label="關閉"><i data-lucide="x" class="w-[18px] h-[18px]"></i></button></div><div class="grid grid-cols-3 gap-2 mt-4">'+[50,100,200].map(v=>'<button class="btn py-4 font-bold num text-[17px]" style="background:rgba(0,122,255,.1);color:var(--blue)" onclick="topUp('+v+')">+$'+v+'</button>').join('')+'</div><p class="text-[13px] text-center mt-3" style="color:var(--gray)">模擬儲值，不會真的扣款</p>')}
-function topUp(v){balance+=v;notify('儲值成功','已儲值 $'+v+' · 餘額 $'+balance,'wallet','#34C759');closeSheet();render()}
-function openBench(){openId=null;const mine=all().filter(x=>x.m.mine&&x.m.status==='running');showSheet('<div class="flex items-start justify-between mb-1"><div><h2 class="text-[26px] font-bold">休息長椅</h2><p class="text-[14px]" style="color:var(--gray)">坐下來等衣物洗好吧</p></div><button class="btn w-8 h-8 rounded-full flex items-center justify-center" style="background:rgba(118,118,128,.16)" onclick="closeSheet()" aria-label="關閉"><i data-lucide="x" class="w-[18px] h-[18px]"></i></button></div><div class="rounded-2xl p-4 mt-4 text-[15px] leading-relaxed" style="background:rgba(255,149,0,.11)">'+(mine.length?'你有 '+mine.length+' 台機器運轉中，最快 <b class="num">'+fmt(Math.min(...mine.map(x=>x.m.remain)))+'</b> 後完成，完成時會跳出通知提醒你。':'目前沒有你運轉中的機器。找一台空閒機器投幣啟動後，再回來休息等待吧。')+'</div>')}
-$('#balanceBtn').onclick=openCoin;
-$('#resetBtn').onclick=()=>{data=seed();balance=100;closeSheet();notify('模擬已重置','所有樓層狀態與餘額已回復預設','rotate-ccw','#007AFF');render()};
-setInterval(()=>{
-$('#clock').textContent=new Date().toLocaleString('zh-TW',{month:'long',day:'numeric',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false});
-let changed=false;
-all().forEach(({f,m})=>{
-if(m.status==='running'){m.remain-=speed;changed=true;
-if(m.remain<=0){m.remain=0;m.status='done';const wasMine=m.mine;
-notify(f+'F '+m.id+' '+(m.type==='washer'?'洗衣':'烘衣')+'完成','請盡快取走衣物'+(m.queue.includes('我')?' · 你排隊的機器空出來了':''),'bell-ring','#34C759');
-if(m.queue.length&&m.queue[0]!=='我')setTimeout(()=>{if(m.status==='done'){m.queue.shift();m.status='running';m.remain=m.total=1800;m.mine=false;render()}},6000/speed);}}
-if(m.status==='broken'&&m.fix>0){m.fix-=speed;changed=true;if(m.fix<=0){m.fix=0;m.status='idle';notify(f+'F '+m.id+' 已修復','機器恢復空閒，可正常使用','wrench','#34C759')}}});
-if(changed)render();},1000);
-render();
+ $('balance').textContent='$'+balance;
+ $('today').textContent=new Date().toLocaleDateString('zh-TW',{month:'long',day:'numeric',weekday:'long'});
+ $('syncLine').textContent='模擬 ESP32 → Firebase 已同步 · '+new Date(simNow).toLocaleTimeString('zh-TW',{hour12:false});
+ $('summary').innerHTML=Object.keys(META).map(k=>{const n=machines.filter(m=>m.status===k).length;return '<div><p class="num text-[22px] font-extrabold" style="color:'+META[k].color+'">'+n+'</p><p class="text-[10px] font-bold text-[#8E8E93]">'+META[k].label+'</p></div>';}).join('');
+ const sig=floor+view+machines.map(m=>m.id+m.status+Math.ceil(m.remain/60)+m.queue+(m.mine?1:0)).join('|');
+ if(sig!==lastSig){lastSig=sig;paintStage();}
+ paintHeat();
+}
+function paintStage(){
+ const list=machines.filter(m=>m.floor===floor);
+ if(view==='plan'){
+  $('stage').innerHTML='<div class="tile card p-4"><div class="flex justify-between items-center mb-3"><span class="text-[12px] font-bold text-[#8E8E93]">'+floor+' 洗衣間平面圖</span><span class="text-[12px] text-[#8E8E93]">點選機台查看感測器</span></div><div class="grid grid-cols-2 gap-3">'+list.map(m=>'<button class="machine glass card p-3 text-center" onclick="openSheet(\''+m.id+'\')" aria-label="'+m.id+' '+META[m.status].label+'">'+drumHTML(m,74)+'<p class="font-extrabold mt-2">'+m.id+(m.mine?' <span class="text-[#007AFF] text-[11px]">我的</span>':'')+'</p><div class="mt-1">'+badge(m)+'</div><p class="num text-[12px] text-[#8E8E93] mt-1">'+subText(m)+'</p></button>').join('')+'</div><div class="flex justify-between text-[11px] text-[#AEAEB2] mt-3 px-1"><span>🚪 入口</span><span>🧺 折衣桌</span><span>🪟 窗</span></div></div>';
+ }else{
+  $('stage').innerHTML='<div class="glass card divide-y divide-black/5 overflow-hidden">'+list.map(m=>'<button class="w-full flex items-center gap-3 p-3.5 text-left" onclick="openSheet(\''+m.id+'\')" aria-label="'+m.id+' '+META[m.status].label+'">'+drumHTML(m,46)+'<span class="flex-1 min-w-0"><span class="font-extrabold block">'+m.id+(m.mine?' <span class="text-[#007AFF] text-[11px]">我的</span>':'')+'</span><span class="num text-[12px] text-[#8E8E93]">'+subText(m)+' · 排隊 '+m.queue+' 人 · '+m.current.toFixed(2)+' A</span></span>'+badge(m)+'<i data-lucide="chevron-right" class="w-4 h-4 text-[#C7C7CC]"></i></button>').join('')+'</div>';
+ }
+ lucide.createIcons();
+}
+let heatSig='';
+function paintHeat(){
+ const sig=usage.join(',')+new Date(simNow).getHours();
+ if(sig===heatSig)return;heatSig=sig;
+ const nowH=new Date(simNow).getHours();
+ $('heat').innerHTML=usage.map((v,h)=>{const c=v>80?'rgba(255,59,48,.75)':v>60?'rgba(255,149,0,.7)':v>40?'rgba(255,204,0,.65)':'rgba(52,199,89,.55)';return '<div class="heat num" style="background:'+c+';'+(h===nowH?'outline:2px solid #1C1C1E;outline-offset:1px':'')+'" title="'+h+':00 使用率 '+v+'%">'+h+'</div>';}).join('');
+}
+function openSheet(id){openId=id;selPlan='std';paintSheet(true);const w=$('sheetWrap');w.classList.remove('hidden');requestAnimationFrame(()=>$('sheet').classList.remove('translate-y-full'));}
+function close(){openId=null;const s=$('sheet');if(!s)return;s.classList.add('translate-y-full');setTimeout(()=>$('sheetWrap').classList.add('hidden'),380);}
+$('backdrop').addEventListener('click',close);
+let sheetSig='';
+function paintSheet(force){
+ if(!openId)return;
+ const m=machines.find(x=>x.id===openId);if(!m)return;
+ const sig=m.status+m.queue+(m.mine?1:0)+selPlan+balance;
+ if(force||sig!==sheetSig){sheetSig=sig;buildSheet(m);}
+ updateSheetValues(m);
+}
+function buildSheet(m){
+ const t=META[m.status];
+ let action='';
+ if(m.status==='idle'){
+  action='<p class="text-[13px] font-bold text-[#8E8E93] mb-2">選擇方案</p><div class="grid grid-cols-3 gap-2 mb-3">'+PLANS.map(p=>'<button class="plan glass card p-3 text-center '+(selPlan===p.id?'sel':'')+'" style="border:1.5px solid rgba(0,0,0,.08)" onclick="selPlan=\''+p.id+'\';paintSheet(true)" aria-label="'+p.name+'"><i data-lucide="'+p.icon+'" class="w-5 h-5 mx-auto text-[#007AFF]"></i><p class="font-bold text-[14px] mt-1">'+p.name+'</p><p class="num text-[12px] text-[#8E8E93]">'+p.min+' 分 · $'+p.price+'</p></button>').join('')+'</div><button class="btn w-full py-3.5 bg-[#007AFF] text-white font-bold text-[16px]" onclick="startWash()">開始洗衣</button>';
+ }else if(m.status==='running'){
+  action=m.mine?'<p class="text-center text-[14px] font-semibold text-[#007AFF] py-2">你的衣物洗滌中，完成會通知你</p>':'<button class="btn w-full py-3.5 bg-[#1C1C1E] text-white font-bold text-[16px]" onclick="joinQueue()">預約排隊（目前 '+m.queue+' 人）</button>';
+ }else if(m.status==='done'||m.status==='occupied'){
+  action=m.mine?'<button class="btn w-full py-3.5 bg-[#34C759] text-white font-bold text-[16px]" onclick="takeClothes()">我已取衣完成</button>':'<button class="btn w-full py-3.5 bg-[#1C1C1E] text-white font-bold text-[16px]" onclick="joinQueue()">預約排隊（目前 '+m.queue+' 人）</button>';
+ }else{
+  action='<p class="text-center text-[14px] font-semibold text-[#8E8E93] py-2">維修中，預估 <span class="num" id="fixLeft">'+fmt(m.fix)+'</span> 後恢復</p>';
+ }
+ const sensor=(icon,label,key,unit)=>'<div class="glass card p-3 text-center"><i data-lucide="'+icon+'" class="w-4 h-4 mx-auto text-[#007AFF]"></i><p class="text-[11px] font-bold text-[#8E8E93] mt-1">'+label+'</p><p class="num font-extrabold text-[16px]"><span id="sv-'+key+'">–</span><span class="text-[11px] text-[#8E8E93] font-semibold"> '+unit+'</span></p></div>';
+ $('sheetBody').innerHTML='<div class="flex items-center gap-4 mb-4">'+drumHTML(m,84)+'<div class="flex-1"><h2 class="text-[24px] font-extrabold">'+m.id+' <span class="text-[14px] text-[#8E8E93] font-bold">'+m.floor+'</span></h2><div class="mt-1">'+badge(m)+'</div><p class="num text-[14px] font-semibold mt-1" id="sheetSub"></p><p class="text-[12px] text-[#8E8E93]">排隊 '+m.queue+' 人</p></div><button class="btn w-9 h-9 rounded-full bg-[rgba(118,118,128,.16)] flex items-center justify-center" onclick="close()" aria-label="關閉"><i data-lucide="x" class="w-4 h-4"></i></button></div>'
+ +'<p class="text-[13px] font-bold text-[#8E8E93] mb-2">即時感測器（IPO 輸入）</p><div class="grid grid-cols-4 gap-2 mb-4">'+sensor('zap','電流','current','A')+sensor('plug-zap','電壓','voltage','V')+sensor('door-open','門蓋角度','doorAngle','°')+sensor('weight','衣物重量','weight','kg')+'</div>'
+ +'<div class="glass card p-3 mb-4"><p class="text-[12px] font-bold text-[#8E8E93] mb-1">電流歷史（最近 30 筆 · 每 5 秒）</p><canvas id="chart" class="w-full" style="height:90px" aria-label="電流歷史折線圖"></canvas></div>'
+ +action
+ +'<button class="btn w-full mt-3 py-2.5 text-[14px] font-semibold '+(m.status==='broken'?'text-[#34C759]':'text-[#FF3B30]')+'" onclick="toggleBroken()">'+(m.status==='broken'?'取消報修（恢復可用）':'回報故障')+'</button>';
+ lucide.createIcons();
+}
+function updateSheetValues(m){
+ const set=(id,v)=>{const e=$(id);if(e)e.textContent=v;};
+ set('sv-current',m.current.toFixed(2));set('sv-voltage',m.voltage.toFixed(0));
+ set('sv-doorAngle',m.doorAngle.toFixed(0));set('sv-weight',m.weight.toFixed(1));
+ set('sheetSub',subText(m));set('fixLeft',fmt(m.fix));
+ drawChart(m);
+}
+function drawChart(m){
+ const c=$('chart');if(!c)return;
+ const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=90;
+ if(!w)return;
+ c.width=w*dpr;c.height=h*dpr;
+ const ctx=c.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
+ const max=6,data=m.history;
+ ctx.strokeStyle='rgba(255,59,48,.5)';ctx.setLineDash([4,4]);ctx.beginPath();
+ const ty=h-8-(0.5/max)*(h-20);ctx.moveTo(0,ty);ctx.lineTo(w,ty);ctx.stroke();ctx.setLineDash([]);
+ ctx.fillStyle='rgba(255,59,48,.8)';ctx.font='9px sans-serif';ctx.fillText('0.5A 閾值',4,ty-3);
+ if(data.length<2)return;
+ ctx.beginPath();
+ data.forEach((v,i)=>{const x=i/(29)*(w-8)+4,y=h-8-(v/max)*(h-20);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+ ctx.strokeStyle='#007AFF';ctx.lineWidth=2;ctx.lineJoin='round';ctx.stroke();
+ ctx.lineTo((data.length-1)/29*(w-8)+4,h-8);ctx.lineTo(4,h-8);ctx.closePath();
+ ctx.fillStyle='rgba(0,122,255,.14)';ctx.fill();
+}
+function cur(){return machines.find(m=>m.id===openId);}
+function startWash(){
+ const m=cur(),p=PLANS.find(x=>x.id===selPlan);
+ if(balance<p.price){notify('wallet','餘額不足，請先儲值','#FF3B30');return;}
+ balance-=p.price;m.plan=p;m.remain=p.min*60;m.mine=true;m.weight=+rnd(2.5,5.5).toFixed(1);m.doorAngle=1;m.doneAt=null;m.notifiedOccupied=false;
+ sense(m);evaluateStatus(m);
+ usage[new Date(simNow).getHours()]=Math.min(100,usage[new Date(simNow).getHours()]+4);
+ notify('play',m.id+' 已開始'+p.name+'，約 '+p.min+' 分鐘','#007AFF');
+ lastSig='';sheetSig='';update();
+}
+function joinQueue(){const m=cur();m.queue++;watchIdle=true;notify('users','已加入 '+m.id+' 排隊，有空機將通知你','#FF9500');lastSig='';sheetSig='';update();}
+function takeClothes(){const m=cur();release(m);notify('circle-check',m.id+' 取衣完成，謝謝使用','#34C759');lastSig='';sheetSig='';update();}
+function release(m){
+ m.mine=false;m.plan=null;m.weight=0;m.current=0;m.doorAngle=35;m.doneAt=null;m.notifiedOccupied=false;m.releaseIn=null;
+ evaluateStatus(m);
+ if(m.queue>0){m.queue--;m.releaseIn=60;}
+}
+function toggleBroken(){
+ const m=cur();
+ if(m.status==='broken'){m.status='idle';m.fix=0;m.weight=0;m.doorAngle=35;sense(m);notify('wrench',m.id+' 已恢復可用','#34C759');}
+ else{m.status='broken';m.fix=25*60;m.mine=false;m.remain=0;sense(m);notify('wrench',m.id+' 已回報故障，維修中','#8E8E93');}
+ lastSig='';sheetSig='';update();
+}
+function step(dt){
+ simNow+=dt;sensorAcc+=dt;
+ machines.forEach(m=>{
+  if(m.status==='running'){
+   m.remain-=dt;
+   if(m.remain<=0){m.remain=0;m.current=0;m.doneAt=simNow;m.notifiedOccupied=false;evaluateStatus(m);notify('bell-ring',m.id+' 洗好了，請盡快取衣','#FF9500');if(m.queue>0)m.releaseIn=600;}
+  }
+  if(m.status==='broken'&&m.fix>0){m.fix-=dt;if(m.fix<=0){m.fix=0;m.status='idle';m.doorAngle=35;m.weight=0;sense(m);notify('wrench',m.id+' 維修完成，恢復可用','#34C759');}}
+  if(m.releaseIn!=null&&(m.status==='done'||m.status==='occupied'||m.status==='idle')){
+   m.releaseIn-=dt;
+   if(m.releaseIn<=0){m.releaseIn=null;if(m.status!=='idle'){m.weight=0;m.doorAngle=35;m.doneAt=null;evaluateStatus(m);}if(m.queue>=0&&m.status==='idle'){m.status='running';m.remain=30*60;m.weight=+rnd(2.5,5.5).toFixed(1);m.doorAngle=1;sense(m);notify('play',m.id+' 排隊者已開始洗衣','#007AFF');}}
+  }
+  if(m.status==='done')evaluateStatus(m);
+ });
+ if(sensorAcc>=5){sensorAcc=0;machines.forEach(m=>sense(m));}
+}
+function update(){render();paintSheet(false);}
+function startTimer(){
+ stopTimer();lastTick=Date.now();
+ timerId=setInterval(()=>{const now=Date.now();const dt=Math.min(5,(now-lastTick)/1000)*speed;lastTick=now;step(dt);update();},1000);
+}
+function stopTimer(){if(timerId){clearInterval(timerId);timerId=null;}}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){stopTimer();}
+ else{const gap=(Date.now()-lastTick)/1000;if(gap>1)step(Math.min(gap,3600)*speed);startTimer();update();}
+});
+function segInit(id,options,get,set){
+ const el=$(id);
+ el.innerHTML='<span class="thumb"></span>'+options.map(o=>'<button data-v="'+o.v+'" role="tab" aria-selected="'+(get()===o.v)+'">'+o.label+'</button>').join('');
+ const paint=()=>{const btns=[...el.querySelectorAll('button')];const i=options.findIndex(o=>o.v===get());const b=btns[i],th=el.querySelector('.thumb');if(b&&th){th.style.left=b.offsetLeft+'px';th.style.width=b.offsetWidth+'px';}btns.forEach((x,j)=>{x.style.color=j===i?'#1C1C1E':'#3A3A3C';x.setAttribute('aria-selected',j===i);});};
+ el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{set(isNaN(+b.dataset.v)?b.dataset.v:+b.dataset.v);paint();lastSig='';update();}));
+ requestAnimationFrame(paint);window.addEventListener('resize',paint);
+ return paint;
+}
+segInit('floorSeg',[{v:'4F',label:'4F 洗衣間'},{v:'5F',label:'5F 洗衣間'}],()=>floor,v=>floor=v);
+segInit('viewSeg',[{v:'plan',label:'平面圖'},{v:'list',label:'列表'}],()=>view,v=>view=v);
+segInit('speedSeg',[{v:1,label:'即時 1x'},{v:60,label:'展示 60x'},{v:600,label:'快轉 600x'}],()=>speed,v=>speed=v);
+$('resetBtn').addEventListener('click',()=>{seed();lastSig='';sheetSig='';heatSig='';notify('rotate-ccw','示範資料已重置','#007AFF');update();idleIsland();});
+seed();update();idleIsland();startTimer();lucide.createIcons();
 </script>
 </body>
 </html>
