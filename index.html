@@ -91,7 +91,7 @@ function seed(){
  const base=[['W-01','4F','idle',0,0],['W-02','4F','running',18*60,1],['W-03','4F','done',0,1],['W-04','4F','broken',1500,0],['W-05','5F','idle',0,0],['W-06','5F','running',7*60,2],['W-07','5F','occupied',0,0],['W-08','5F','idle',0,0]];
  machines=base.map(([id,fl,st,remain,q])=>({id,floor:fl,status:st,remain,queue:q,mine:false,plan:null,current:0,voltage:110,doorAngle:30,weight:0,doneAt:null,fix:st==='broken'?remain:0,lastUpdate:simNow,history:[],notifiedOccupied:false,releaseIn:null}));
  const w3=machines[2];w3.weight=3.4;w3.doorAngle=2;w3.doneAt=simNow;
- const w7=machines[6];w7.weight=4.6;w7.doorAngle=1;w7.doneAt=simNow-720000;
+ const w7=machines[6];w7.weight=4.6;w7.doorAngle=1;w7.doneAt=simNow-720;
  machines.forEach(m=>{if(m.status==='running'){m.weight=+rnd(2.5,5.5).toFixed(1);m.doorAngle=1;}for(let i=0;i<30;i++)sense(m,true);});
  balance=120;watchIdle=false;close();
 }
