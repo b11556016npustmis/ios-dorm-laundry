@@ -101,7 +101,8 @@ export class FirebaseAuthGateway implements AuthGateway {
     const auth = await this.auth();
     const { signInWithEmailAndPassword } = await import('firebase/auth');
     // 密碼只傳給 Firebase Authentication 驗證，不存 localStorage、不寫入 Firestore/Git
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    const identifier = email.trim() === 'admin' ? 'admin@dorm-laundry.app' : email.trim();
+    const cred = await signInWithEmailAndPassword(auth, identifier, password);
     return this.toAuthUser(cred.user);
   }
 

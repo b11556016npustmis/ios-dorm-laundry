@@ -57,6 +57,7 @@ class FakeRepo implements UserRepository {
     this.audit.push({ id: `a${this.audit.length}`, actorUid: 'admin-uid', action: 'setUserStatus', targetUid, detail: status, at: Date.now() });
   }
   async listAuditLog() { return this.audit; }
+  async getAdminUid() { return [...this.users.values()].find((u) => u.role === 'admin')?.uid ?? null; }
 }
 
 function setup() {

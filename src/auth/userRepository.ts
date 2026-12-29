@@ -20,6 +20,8 @@ export interface UserRepository {
   /** 管理員：停用/恢復。經 Cloud Function 執行並寫 audit log，前端不可直接改他人文件 */
   setUserStatus(targetUid: string, status: UserStatus): Promise<void>;
   listAuditLog(): Promise<AuditEntry[]>;
+  /** 唯一管理員 UID（system/config，僅管理單位可寫）；無設定回傳 null */
+  getAdminUid(): Promise<string | null>;
 }
 
 export function newStudentProfile(uid: string, now: number): UserProfile {
@@ -63,6 +65,14 @@ export class FirestoreUserRepository implements UserRepository {
     const { doc, getDoc } = await import('firebase/firestore');
     const snap = await getDoc(doc(db, 'users', uid));
     return snap.exists() ? (snap.data() as UserProfile) : null;
+  }
+
+  async getAdminUid(): Promise<string | null> {
+    const db = await this.db();
+    const { doc, getDoc } = await import('firebase/firestore');
+    const snap = await getDoc(doc(db, 'system', 'config'));
+    const v = snap.exists() ? (snap.data() as { adminUid?: unknown }).adminUid : null;
+    return typeof v === 'string' && v ? v : null;
   }
 
   async listUsers(): Promise<UserProfile[]> {

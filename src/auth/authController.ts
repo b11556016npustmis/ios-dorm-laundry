@@ -49,7 +49,7 @@ export class AuthController {
       return;
     }
     try {
-      const role = roleFromClaims(user.claims);
+      const role = roleFromClaims(user.claims) === 'admin' || (await this.repo.getAdminUid()) === user.uid ? 'admin' : 'student';
       let profile: UserProfile | null;
       if (role === 'admin') {
         profile = await this.repo.getProfile(user.uid);
@@ -94,7 +94,7 @@ export class AuthController {
     this.set({ phase: 'loading', error: null });
     try {
       const user = await this.gateway.signInAdmin(email, password);
-      if (roleFromClaims(user.claims) !== 'admin') {
+      if (roleFromClaims(user.claims) !== 'admin' && (await this.repo?.getAdminUid()) !== user.uid) {
         // 帳密正確但無 admin claim：不是管理員，立即登出，不給管理員介面
         this.limiter.recordFailure(this.now());
         await this.gateway.signOut();
