@@ -6,8 +6,8 @@ import type { FloorConfig, MachineConfig, WashPlan } from '../domain/machine';
  * 之後依實際宿舍配置改這裡即可。
  */
 export const FLOORS: FloorConfig[] = [
-  { id: '4F', label: '4F 洗衣間' },
-  { id: '5F', label: '5F 洗衣間' },
+  { id: '4F', label: '4F 洗衣機' },
+  { id: '5F', label: '5F 洗衣機' },
 ];
 
 export const MACHINES: MachineConfig[] = [
