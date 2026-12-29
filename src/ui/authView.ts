@@ -79,8 +79,8 @@ export function renderAuth(root: HTMLElement, state: AuthState, h: AuthHandlers)
   if (showAdminForm) {
     const form = el('form', 'mt-2 flex flex-col gap-2');
     const email = document.createElement('input');
-    email.type = 'email'; email.required = true; email.autocomplete = 'username';
-    email.placeholder = '管理員帳號（電子郵件）';
+    email.type = 'text'; email.required = true; email.autocomplete = 'username';
+    email.placeholder = '管理員帳號';
     email.className = 'w-full px-3 py-3 rounded-2xl bg-white/70 border border-black/10 text-[15px]';
     const password = document.createElement('input');
     password.type = 'password'; password.required = true; password.autocomplete = 'current-password';
