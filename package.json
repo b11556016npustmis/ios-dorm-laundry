@@ -1,0 +1,26 @@
+{
+  "dependencies": {
+    "firebase": "^12.6.0",
+    "lucide": "0.469.0"
+  },
+  "description": "Dorm Laundry 2.0 Phase 2 — 學生匿名登入、唯一管理員與權限管理（Firebase 架構，待管理單位設定）",
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "jsdom": "25.0.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vitest": "2.1.9"
+  },
+  "name": "dorm-laundry",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "version": "2.0.0-phase2"
+}
