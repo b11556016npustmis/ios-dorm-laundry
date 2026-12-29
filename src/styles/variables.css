@@ -1,0 +1,8 @@
+:root {
+  --blue: #007aff;
+  --green: #34c759;
+  --orange: #ff9500;
+  --red: #ff3b30;
+  --gray: #8e8e93;
+  --spring: cubic-bezier(0.32, 0.72, 0, 1);
+}

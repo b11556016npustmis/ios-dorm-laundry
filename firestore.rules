@@ -1,0 +1,76 @@
+rules_version = '2';
+// Dorm Laundry 2.0 Phase 2 Security Rules
+// 原則：所有權以 UID 為準；角色只信任 Custom Claims（request.auth.token.admin）；
+// 學生不可改 role/status/他人資料；金額與管理操作只走 Cloud Functions（Admin SDK 繞過 Rules）。
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function ownDoc() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isActive() { return signedIn() && ownDoc().status == 'active'; }
+
+    // 使用者文件
+    match /users/{uid} {
+      // 本人或管理員可讀；未登入與其他學生不可讀私人資料
+      allow get: if isOwner(uid) || isAdmin();
+      // 只有管理員可列出使用者清單
+      allow list: if isAdmin();
+      // 首次建立：只能建立自己的學生文件，role/status 固定，不得自封管理員
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'student'
+        && request.resource.data.status == 'active';
+      // 本人更新：不可改 uid/role/status/createdAt，且帳號須啟用中
+      allow update: if isOwner(uid) && isActive()
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.createdAt == resource.data.createdAt;
+      // 刪除與管理員改他人文件一律走後端
+      allow delete: if false;
+
+      // 私人子集合：僅本人（啟用中）或管理員唯讀；寫入由後端/本人受限操作
+      match /transactions/{txId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow write: if false; // 金額變動只走 Cloud Functions（冪等、防重複扣款）
+      }
+      match /notifications/{notificationId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow update: if isOwner(uid) && isActive()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+        allow create, delete: if false;
+      }
+      match /history/{recordId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow write: if false; // 由後端寫入，避免偽造紀錄
+      }
+      match /queue/{queueId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow write: if false; // 排隊異動走後端交易
+      }
+    }
+
+    // 系統設定：登入者可讀（不含任何密碼/憑證），僅後端可寫
+    match /system/{docId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // 唯一管理員鎖：僅後端 Admin SDK 存取，前端完全不可讀寫
+    match /systemPrivate/{docId} {
+      allow read, write: if false;
+    }
+
+    // 管理員操作紀錄：僅管理員可讀，僅後端可寫
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // 其餘一律拒絕
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

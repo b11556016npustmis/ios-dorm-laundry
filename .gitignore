@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+.env
+.env.*
+!.env.example
+# Firebase 服務帳號與私鑰絕不提交
+*service-account*.json
+*firebase-adminsdk*.json
+*.pem
+*.key
+functions/node_modules/
+.firebase/
